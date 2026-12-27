@@ -455,8 +455,6 @@ export async function createApp({
           ball.over,
         )
       }
-      if (settledRuns !== null || updated.cycle !== state.cycle)
-        changes.push({ type: 'leaderboard', leaderboard: await leaderboard(updated.cycle, tx) })
       if (ball.inningsEnded) {
         await tx.run(
           'DELETE FROM predictions WHERE cycle = ? AND innings = ? AND over > ? AND points IS NULL',
@@ -466,6 +464,8 @@ export async function createApp({
         )
         changes.push(await summarize(tx, ball))
       }
+      if (settledRuns !== null || updated.cycle !== state.cycle)
+        changes.push({ type: 'leaderboard', leaderboard: await leaderboard(updated.cycle, tx) })
       await storeEvents(tx, changes)
       if (ball.seq % 120 === 0) {
         await tx.run('DELETE FROM live_events WHERE id <= (SELECT MAX(id) - 3000 FROM live_events)')
@@ -520,7 +520,7 @@ export async function createApp({
     } else if (/this innings|current innings/i.test(question)) {
       scope = current
     }
-    const scoped = scope.at(-1)
+    const scoped = intent === 'target' || intent === 'result' ? last : scope.at(-1)
     if (!scoped) return 'No deliveries have been recorded in that innings yet.'
     let replies
     switch (intent) {
