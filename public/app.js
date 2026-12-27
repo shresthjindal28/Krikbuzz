@@ -2,18 +2,26 @@ const $ = (id) => document.getElementById(id)
 const matchPath = '/api/matches/demo'
 const flags = { IND: '🇮🇳', AUS: '🇦🇺' }
 const read = (key, fallback = null) => {
-  try { return JSON.parse(localStorage.getItem(key)) ?? fallback } catch { return fallback }
+  try {
+    return JSON.parse(localStorage.getItem(key)) ?? fallback
+  } catch {
+    return fallback
+  }
 }
 function save(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* Storage may be disabled. */ }
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    /* Storage may be disabled. */
+  }
 }
 let session = read('krikbuzz-account')
-let snapshot = read('krikbuzz-score')
+const snapshot = read('krikbuzz-score')
 let match = snapshot?.match
-let balls = new Map((snapshot?.balls || []).map((ball) => [ball.seq, ball]))
+const balls = new Map((snapshot?.balls || []).map((ball) => [ball.seq, ball]))
 let summaries = snapshot?.summaries || []
 let latestSeq = match?.lastSeq || 0
-let messages = new Set()
+const displayedMessages = new Set()
 let chosen = null
 let ownPick = null
 let pickBusy = false
@@ -34,9 +42,15 @@ async function api(url, { body, auth = true } = {}) {
   const headers = {}
   if (auth && session?.token) headers.Authorization = `Bearer ${session.token}`
   if (body !== undefined) headers['Content-Type'] = 'application/json'
-  const response = await fetch(url, { method: body === undefined ? 'GET' : 'POST', headers, body: JSON.stringify(body), cache: 'no-store' })
+  const response = await fetch(url, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers,
+    body: JSON.stringify(body),
+    cache: 'no-store',
+  })
   const data = await response.json()
-  if (!response.ok) throw Object.assign(new Error(data.error || 'Request failed.'), { status: response.status })
+  if (!response.ok)
+    throw Object.assign(new Error(data.error || 'Request failed.'), { status: response.status })
   return data
 }
 function expireSession(error) {
@@ -55,16 +69,23 @@ function setConnection(ready, message) {
   el.dataset.state = ready ? 'live' : 'weak'
   el.replaceChildren(node('i'), document.createTextNode(ready ? ' Live' : ' Reconnecting'))
   const note = $('network-note')
-  note.textContent = ready ? '' : message || (match ? 'Connection interrupted. Showing the last available score.' : 'Cannot reach the match server. Retrying…')
+  note.textContent = ready
+    ? ''
+    : message || (match ? 'Showing the last score while we reconnect.' : 'Trying to reach the match server…')
   note.hidden = ready
-  if (!match && !ready) $('feed-list').replaceChildren(node('p', 'empty', 'The match feed is unavailable while we reconnect.'))
+  if (!match && !ready)
+    $('feed-list').replaceChildren(node('p', 'empty', 'The feed will load when we reconnect.'))
 }
 
-function kind(ball) {
+function deliveryLabel(ball) {
   if (ball.wicket) return ['W', 'wicket', 'Wicket']
   if (ball.kind === 'wide') return ['Wd', 'extra', 'Wide']
   if (ball.kind === 'no-ball') return ['Nb', 'extra', 'No-ball']
-  return [ball.runs ? String(ball.runs) : '•', ball.runs >= 4 ? 'boundary' : '', `${ball.runs} ${ball.runs === 1 ? 'run' : 'runs'}`]
+  return [
+    ball.runs ? String(ball.runs) : '•',
+    ball.runs >= 4 ? 'boundary' : '',
+    `${ball.runs} ${ball.runs === 1 ? 'run' : 'runs'}`,
+  ]
 }
 function recent() {
   return [...balls.values()].sort((first, second) => first.seq - second.seq)
@@ -79,7 +100,10 @@ function renderScore() {
   const latest = match.lastBall
   const primary = match.teams[(latest?.innings || 1) - 1]
   const secondary = match.teams.find((team) => team.code !== primary.code)
-  for (const [prefix, team] of [['active', primary], ['other', secondary]]) {
+  for (const [prefix, team] of [
+    ['active', primary],
+    ['other', secondary],
+  ]) {
     $(`${prefix}-code`).textContent = team.code
     $(`${prefix}-name`).textContent = team.name
     $(`${prefix}-flag`).textContent = flags[team.code]
@@ -90,23 +114,37 @@ function renderScore() {
   $('match-status').textContent = latest?.result ? 'MATCH COMPLETE' : 'LIVE MATCH'
   const other = match.inningsScores?.find((item) => item.team === secondary.code)
   $('other-score').textContent = other ? `${other.runs}/${other.wickets}` : 'Yet to bat'
-  $('match-situation').textContent = latest?.result || (latest?.target ? `Australia need ${Math.max(0, latest.target - latest.score.runs)} from ${Math.max(0, match.oversPerInnings * 6 - latest.score.legalBalls)} balls`
-    : latest?.inningsEnded ? `Innings break · Australia need ${latest.score.runs + 1} to win` : 'India batting first')
+  $('match-situation').textContent =
+    latest?.result ||
+    (latest?.target
+      ? `Australia need ${Math.max(0, latest.target - latest.score.runs)} from ${Math.max(0, match.oversPerInnings * 6 - latest.score.legalBalls)} balls`
+      : latest?.inningsEnded
+        ? `Innings break · Australia need ${latest.score.runs + 1} to win`
+        : 'India batting first')
   $('innings-label').textContent = `Innings ${latest?.innings || 1}`
   $('over-number').textContent = latest ? `Over ${latest.over}` : 'Over 1'
-  const overBalls = recent().filter((ball) => latest && ball.cycle === latest.cycle && ball.innings === latest.innings && ball.over === latest.over)
-  $('deliveries').replaceChildren(...(overBalls.length ? overBalls.map((ball) => {
-    const [label, color, title] = kind(ball)
-    const chip = node('span', `delivery ${color}`, label)
-    chip.setAttribute('aria-label', title)
-    chip.title = title
-    return chip
-  }) : [node('span', 'muted', 'No deliveries yet')]))
-  $('over-total').textContent = overBalls.length ? `${overBalls.reduce((total, ball) => total + ball.runs, 0)} runs` : ''
+  const overBalls = recent().filter(
+    (ball) =>
+      latest && ball.cycle === latest.cycle && ball.innings === latest.innings && ball.over === latest.over,
+  )
+  $('deliveries').replaceChildren(
+    ...(overBalls.length
+      ? overBalls.map((ball) => {
+          const [label, color, title] = deliveryLabel(ball)
+          const chip = node('span', `delivery ${color}`, label)
+          chip.setAttribute('aria-label', title)
+          chip.title = title
+          return chip
+        })
+      : [node('span', 'muted', 'No deliveries yet')]),
+  )
+  $('over-total').textContent = overBalls.length
+    ? `${overBalls.reduce((total, ball) => total + ball.runs, 0)} runs`
+    : ''
 }
 
 function feedRow(ball) {
-  const [label, color, description] = kind(ball)
+  const [label, color, description] = deliveryLabel(ball)
   const row = node('article', 'feed-row')
   row.dataset.seq = ball.seq
   const chip = node('span', `event-ball ${color}`, label)
@@ -114,25 +152,34 @@ function feedRow(ball) {
   const content = node('div')
   content.append(
     node('strong', '', `${ball.bowler} to ${ball.batter} · ${description}`),
-    node('p', '', ball.commentary || `${ball.team} ${ball.score.runs}/${ball.score.wickets} after ${ball.score.overs} overs.`),
+    node(
+      'p',
+      '',
+      ball.commentary ||
+        `${ball.team} ${ball.score.runs}/${ball.score.wickets} after ${ball.score.overs} overs.`,
+    ),
   )
   row.append(node('span', 'ball-time', ball.delivery), chip, content)
   return row
 }
 function renderFeed() {
   const rows = recent().slice(-20).reverse().map(feedRow)
-  $('feed-list').replaceChildren(...(rows.length ? rows : [node('p', 'empty', 'Waiting for the first ball.')]))
+  $('feed-list').replaceChildren(
+    ...(rows.length ? rows : [node('p', 'empty', 'Waiting for the first ball.')]),
+  )
 }
 
 function renderSummaries() {
   $('summaries').hidden = !summaries.length
-  $('summary-list').replaceChildren(...summaries.map((summary) => {
-    const group = node('div')
-    const items = node('ul')
-    items.append(...summary.highlights.map((item) => node('li', '', item)))
-    group.append(node('strong', '', `Innings ${summary.innings}`), items)
-    return group
-  }))
+  $('summary-list').replaceChildren(
+    ...summaries.map((summary) => {
+      const group = node('div')
+      const items = node('ul')
+      items.append(...summary.highlights.map((item) => node('li', '', item)))
+      group.append(node('strong', '', `Innings ${summary.innings}`), items)
+      return group
+    }),
+  )
 }
 
 function renderLeaders(entries) {
@@ -156,7 +203,7 @@ function renderLeaders(entries) {
 }
 
 function addChat(message) {
-  if (messages.has(message.id)) return
+  if (displayedMessages.has(message.id)) return
   const list = $('chat-list')
   const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 25
   list.querySelector('.empty')?.remove()
@@ -168,16 +215,22 @@ function addChat(message) {
   row.append(node('strong', '', message.name), time, node('p', '', message.text))
   const after = [...list.children].find((item) => Number(item.dataset.id) > message.id)
   list.insertBefore(row, after || null)
-  messages.add(message.id)
+  displayedMessages.add(message.id)
   while (list.children.length > 50) {
-    messages.delete(Number(list.firstChild.dataset.id))
+    displayedMessages.delete(Number(list.firstChild.dataset.id))
     list.firstChild.remove()
   }
   if (atBottom) list.scrollTop = list.scrollHeight
 }
 
 function samePrediction(first, second) {
-  return first && second && first.cycle === second.cycle && first.innings === second.innings && first.over === second.over
+  return (
+    first &&
+    second &&
+    first.cycle === second.cycle &&
+    first.innings === second.innings &&
+    first.over === second.over
+  )
 }
 function setPrediction(prediction) {
   if (!samePrediction(match.prediction, prediction)) {
@@ -191,9 +244,11 @@ function renderPick() {
   const prediction = match?.prediction
   const button = $('submit-pick')
   const locked = !prediction?.open || !!ownPick
-  $('pick-context').textContent = prediction?.open ? `Runs in innings ${prediction.innings}, over ${prediction.over}` : 'The next prediction window opens before play resumes.'
+  $('pick-context').textContent = prediction?.open
+    ? `Runs in innings ${prediction.innings}, over ${prediction.over}`
+    : 'Picks are closed for this over.'
   button.disabled = locked || pickBusy || !chosen
-  button.textContent = ownPick ? `Picked ${ownPick} runs` : pickBusy ? 'Saving…' : 'Lock prediction →'
+  button.textContent = ownPick ? `Picked ${ownPick} runs` : pickBusy ? 'Saving…' : 'Save pick'
   document.querySelectorAll('[data-bucket]').forEach((bucket) => {
     bucket.disabled = locked || pickBusy
     bucket.setAttribute('aria-pressed', String((ownPick || chosen) === bucket.dataset.bucket))
@@ -212,10 +267,15 @@ function applySnapshot(data, fresh = false, sameAccount = true) {
   }
   for (const ball of data.balls) {
     if (ball.seq <= latestSeq || fresh) {
-      balls.set(ball.seq, { ...balls.get(ball.seq), ...ball, commentary: ball.commentary || balls.get(ball.seq)?.commentary })
+      balls.set(ball.seq, {
+        ...balls.get(ball.seq),
+        ...ball,
+        commentary: ball.commentary || balls.get(ball.seq)?.commentary,
+      })
     }
   }
-  if (!data.messages.length && !messages.size) $('chat-list').replaceChildren(node('p', 'empty', 'Be the first to start the conversation.'))
+  if (!data.messages.length && !displayedMessages.size)
+    $('chat-list').replaceChildren(node('p', 'empty', 'No messages yet.'))
   data.messages.forEach(addChat)
   renderScore()
   renderFeed()
@@ -236,7 +296,8 @@ function handleEvent(event) {
       summaries = []
       renderSummaries()
     }
-    if (event.inningsEnded) match.inningsScores = [...match.inningsScores, { team: event.team, ...event.score }]
+    if (event.inningsEnded)
+      match.inningsScores = [...match.inningsScores, { team: event.team, ...event.score }]
     match = { ...match, lastBall: event, lastSeq: event.seq, cycle: event.cycle, complete: !!event.result }
     if (event.prediction) setPrediction(event.prediction)
     latestSeq = event.seq
@@ -266,7 +327,9 @@ function handleEvent(event) {
   } else if (event.type === 'leaderboard') {
     renderLeaders(event.leaderboard)
   } else if (event.type === 'summary' && event.cycle === match.cycle) {
-    summaries = [...summaries.filter((item) => item.innings !== event.innings), event].sort((a, b) => a.innings - b.innings)
+    summaries = [...summaries.filter((item) => item.innings !== event.innings), event].sort(
+      (a, b) => a.innings - b.innings,
+    )
     renderSummaries()
     retainScore()
   }
@@ -327,8 +390,7 @@ async function start() {
 }
 
 function renderAccount() {
-  $('account').replaceChildren(document.createTextNode(session?.user.name || 'Sign in '), node('span', '', '↗'))
-  $('account').lastChild.setAttribute('aria-hidden', 'true')
+  $('account').textContent = session?.user.name || 'Sign in'
 }
 function authMode(create = false) {
   signup = create
@@ -366,10 +428,11 @@ $('auth-form').addEventListener('submit', async (event) => {
   event.preventDefault()
   const submit = $('auth-submit')
   submit.disabled = true
-  $('auth-status').textContent = 'Working…'
+  $('auth-status').textContent = signup ? 'Creating your account…' : 'Signing in…'
   try {
     session = await api(`/api/auth/${signup ? 'signup' : 'login'}`, {
-      body: { name: $('name').value, email: $('email').value, password: $('password').value }, auth: false,
+      body: { name: $('name').value, email: $('email').value, password: $('password').value },
+      auth: false,
     })
     save('krikbuzz-account', session)
     $('auth-form').reset()
@@ -382,11 +445,13 @@ $('auth-form').addEventListener('submit', async (event) => {
     submit.disabled = false
   }
 })
-document.querySelectorAll('[data-bucket]').forEach((bucket) => bucket.addEventListener('click', () => {
-  chosen = bucket.dataset.bucket
-  $('pick-status').textContent = ''
-  renderPick()
-}))
+document.querySelectorAll('[data-bucket]').forEach((bucket) =>
+  bucket.addEventListener('click', () => {
+    chosen = bucket.dataset.bucket
+    $('pick-status').textContent = ''
+    renderPick()
+  }),
+)
 $('submit-pick').addEventListener('click', async () => {
   if (!session) return openAuth()
   if (!match?.prediction.open || !chosen) return
@@ -446,10 +511,12 @@ $('ask-form').addEventListener('submit', (event) => {
   event.preventDefault()
   void ask($('ask-input').value)
 })
-document.querySelectorAll('[data-question]').forEach((button) => button.addEventListener('click', () => {
-  $('ask-input').value = button.dataset.question
-  void ask(button.dataset.question)
-}))
+document.querySelectorAll('[data-question]').forEach((button) =>
+  button.addEventListener('click', () => {
+    $('ask-input').value = button.dataset.question
+    void ask(button.dataset.question)
+  }),
+)
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
 if (SpeechRecognition) {
@@ -472,16 +539,78 @@ if (SpeechRecognition) {
       voice.disabled = false
       voice.textContent = 'Use microphone'
     }
-    try { recognition.start() } catch {
+    try {
+      recognition.start()
+    } catch {
       recognition.onerror()
       recognition.onend()
     }
   })
 }
 
-window.addEventListener('online', () => { clearTimeout(reconnect); void start() })
-window.addEventListener('offline', () => { if (connection) setConnection(false, 'Offline. Showing the last available score.'); socket?.close() })
-if ('serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js').catch(() => {})
+window.addEventListener('online', () => {
+  clearTimeout(reconnect)
+  void start()
+})
+window.addEventListener('offline', () => {
+  if (connection) setConnection(false, 'Offline. Showing the last available score.')
+  socket?.close()
+})
+
+async function setupWicketAlerts(registration) {
+  if (!('PushManager' in window) || !('Notification' in window)) return
+  const { publicKey } = await api('/api/push', { auth: false })
+  if (!publicKey) return
+
+  const button = $('wicket-alerts')
+  const status = $('alert-status')
+  let subscription = await registration.pushManager.getSubscription()
+  button.setAttribute('aria-pressed', String(Boolean(subscription)))
+  button.hidden = false
+
+  button.addEventListener('click', async () => {
+    button.disabled = true
+    status.textContent = ''
+    try {
+      if (subscription) {
+        await api('/api/push', { body: { unsubscribe: true, endpoint: subscription.endpoint }, auth: false })
+        await subscription.unsubscribe()
+        subscription = null
+        status.textContent = 'Wicket alerts are off.'
+      } else {
+        if ((await Notification.requestPermission()) !== 'granted') {
+          status.textContent = 'Allow notifications in your browser to get wicket alerts.'
+          return
+        }
+        const pending = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: publicKey,
+        })
+        try {
+          await api('/api/push', { body: pending.toJSON(), auth: false })
+          subscription = pending
+        } catch (error) {
+          await pending.unsubscribe()
+          throw error
+        }
+        status.textContent = 'Wicket alerts are on.'
+      }
+    } catch {
+      status.textContent = 'Could not change wicket alerts. Try again.'
+    } finally {
+      button.setAttribute('aria-pressed', String(Boolean(subscription)))
+      button.disabled = false
+    }
+  })
+}
+
+if ('serviceWorker' in navigator) {
+  void navigator.serviceWorker
+    .register('/sw.js')
+    .then(() => navigator.serviceWorker.ready)
+    .then(setupWicketAlerts)
+    .catch(() => {})
+}
 renderAccount()
 renderPick()
 if (match) {

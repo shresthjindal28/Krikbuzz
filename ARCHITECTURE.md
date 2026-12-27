@@ -2,20 +2,21 @@
 
 ```mermaid
 flowchart LR
-    Fan[Mobile web client] -->|HTTP JSON| API[Node HTTP API]
-    Fan <-->|WebSocket and sequence cursor| Hub[WebSocket hub]
-    Clock[2.5-second simulator] --> Engine[Cricket rules]
-    API -->|Admin only| Engine
-    Engine -->|One write transaction| Store[(SQLite WAL)]
-    Engine -->|After commit| Hub
-    Hub -->|Ordered replay| Store
-    API <-->|Auth, predictions, chat, questions| Store
-    Engine -->|After broadcast| Queue[Async commentary queue]
-    Queue --> AI[Optional LLM]
-    Queue -->|Save verified line| Store
-    Queue -->|Commentary update| Hub
+    Client[Mobile browser] -->|HTML, CSS, JS| Static[Vercel static output]
+    Client <-->|REST and WebSocket| API[Node Function]
+    Worker[Vercel simulator daemon] -->|Delivery every 2.5s| Engine[Shared cricket reducer]
+    API -->|Admin simulation| Engine
+    Engine -->|State, ball, settlement and event in one transaction| DB[(Turso libSQL)]
+    API <-->|Read API data and handle writes| DB
+    DB -->|Ball replay and committed events| API
+    Engine -->|Commit notification| Redis[Optional Redis pub/sub]
+    Redis -->|Wake gateways| API
+    Worker -->|Commentary after the delivery commits| AI[LLM provider]
+    Worker -->|Verified commentary event| DB
     API -->|Moderation and approved Q&A choices| AI
 ```
+
+Local development and the Render Blueprint run the same API, WebSocket hub and simulator together with a SQLite file. Vercel runs the API and socket hub in Functions and keeps the simulator running independently in a single production Daemon. Both parts use Turso because function and daemon filesystems are temporary. The public API and WebSocket paths are identical in both configurations.
 
 ## Data model
 
@@ -28,27 +29,33 @@ flowchart LR
 | `predictions` | One row per fan, cycle, innings and over. Points remain null before settlement |
 | `chats` | Moderated text, sender and creation time |
 | `highlights` | Three computed notes per completed innings |
+| `live_events` | Ordered short-lived outbox for deliveries, commentary, standings, highlights and chat |
+| `chat_attempts` | Recent send attempts for the shared rolling rate limit |
+| `push_subscriptions` | Browser endpoints and keys for wicket alerts |
 
 ## Live scoring and reconnection
 
-The cricket reducer updates runs, wickets, strike and legal-ball count. Wides and no-balls add runs without advancing the legal count, and even an extra closes the prediction window for the active over. Every delivery persists the updated score and settles any finished over in a single transaction. When an innings ends mid-over, that over settles on its actual runs. Predictions for unreachable overs are removed. The next innings starts on the following tick.
+The cricket reducer updates runs, wickets, strike and legal-ball count. Wides and no-balls add runs without advancing the legal count. An extra still closes the prediction window for that over. Each delivery transaction writes the updated score, delivery, any settled predictions and the live event. A worker cadence check inside the write transaction prevents two overlapping workers from advancing the same tick during a redeploy. When an innings ends mid-over, that over settles on its actual runs. The next innings starts on the following tick.
 
-The client tracks the last applied sequence. On reconnect it sends that cursor. The hub reads committed rows in ordered batches while keeping the socket out of live fan-out. When the replay cursor equals the last committed sequence, the hub queues `ready` and enrolls that socket in live delivery in the same event-loop turn. A delivery committed while replay runs remains in SQLite and is picked up by the next batch. Clients can also query `GET /api/matches/demo/balls?since=...`. The browser refreshes standings, chat and commentary from the snapshot after replay.
+A reconnecting browser sends its last applied sequence. The socket server captures a recent-event cursor and replays newer balls from the permanent ball table in order. Once caught up, it sends `ready` and switches to the shared event stream. The initial event cursor predates replay, and the socket discards any ball it has applied already. This covers balls committed during the handoff. A sequence gap detected in the live stream forces a reconnect and replay. The browser refreshes standings, chat and recent commentary from the snapshot after replay.
+
+A commit wakes the local gateway and publishes a notification to Redis when configured. Each gateway reads the ordered outbox once for its active sockets. It also polls every 180 ms to cover lost notifications. The outbox is pruned periodically. Ball history remains available for replay.
 
 ## Predictions and moderation
 
-Fans can pick the upcoming over while the current one plays or before the first delivery of the new over arrives. A server-side window check and the SQLite unique key prevent stale writes and duplicates. Exact matches score 10 points, adjacent buckets 3 and the remaining bucket 0. A new demo cycle starts a new leaderboard.
+Fans can pick the upcoming over while the current one plays or before the first delivery of the new over arrives. The prediction window check and insert run in one database transaction, and the unique key prevents duplicate picks. Exact matches score 10 points, adjacent buckets score 3 and the remaining bucket scores 0. Each demo cycle starts a new leaderboard.
 
-Chat limits each account to five attempts per rolling 10 seconds within the server process. Text is checked for abuse before persistence and broadcast. The local filter still runs if the model is unavailable. Chat is inserted only after moderation returns; the simulator never waits for it.
+The database records up to five chat attempts per account per rolling 10 seconds across instances. Text is checked for abuse before persistence and broadcast. The local filter runs before the provider call. The simulator continues while moderation runs.
 
 ## AI grounding
 
-- **Commentary** builds two valid lines from the committed delivery. The provider can select an index. Invalid responses and timeouts fall back to an approved line. Commentary updates are saved and sent separately from the ball.
+- **Commentary** builds two valid lines from the committed delivery. The provider can select an index. Invalid responses and timeouts fall back to an approved line. The worker saves and emits commentary separately from the ball.
 - **Ask** recognizes supported questions and computes answers from stored deliveries. The provider can select an approved wording where there are multiple options. Unsupported intents receive a refusal.
-- **Moderation** combines a local abuse filter with an optional model classification. Message text is treated as untrusted input. Rate-limit accounting happens before the provider call.
+- **Innings recap** saves three scorecard facts immediately. The model can reorder them after the delivery commits.
+- **Moderation** combines a local abuse filter with optional model classification. Rate-limit accounting happens before the provider call.
 
 ## At 100,000 fans
 
-The fan-out loop, socket memory and network egress would become bottlenecks on one Node process. A burst of reconnects would also load the replay database. Move the simulator to a single worker, store deliveries in Postgres, and publish committed sequences through a transactional outbox. Use Redis pub/sub to fan out to multiple gateways, and retain ordered replay from the database or a stream that supports cursor reads. Put rate limits in shared storage, reuse each serialized event across connections, and cache recent replay batches. Track time from commit to socket send, replay depth, buffered bytes and reconnect rate.
+The fan-out loop, socket memory, and network egress become bottlenecks. A burst of reconnects also loads the replay database. The current Redis notifications still cause one database read per active gateway. At higher traffic, publish the committed payloads from the outbox, keep replay durable, and cache recent replay batches. Track commit-to-client latency, replay depth, socket buffer size and reconnect rate.
 
-For this project, one process keeps the write ordering simple. SQLite survives restarts on a mounted volume. The current deployment plan includes one instance and can briefly disconnect clients on restart or replacement.
+A Function connection can close at its invocation deadline, so the browser reconnects with its cursor. The Daemon runs independently of visitor traffic and uses a separate Vercel compute allowance.

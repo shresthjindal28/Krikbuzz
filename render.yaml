@@ -2,6 +2,7 @@ services:
   - type: web
     name: krikbuzz-live
     runtime: docker
+    dockerfilePath: ./Dockerfile.krikbuzz
     plan: starter
     healthCheckPath: /api/health
     disk:
