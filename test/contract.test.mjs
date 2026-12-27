@@ -100,7 +100,7 @@ test('50 simultaneous clients receive each ball under a second, including replay
   await until(() => clients.every((client) => client.messages.some(({ type }) => type === 'ready')))
   for (const delivery of [wide, runs(4), wicket]) {
     const sentAt = performance.now()
-    const ball = app.advance(delivery)
+    const ball = await app.advance(delivery)
     await until(() => clients.every(({ messages }) => messages.some(({ type, seq }) => type === 'ball' && seq === ball.seq)))
     for (const { messages } of clients) {
       const received = messages.find(({ type, seq }) => type === 'ball' && seq === ball.seq)
@@ -109,10 +109,10 @@ test('50 simultaneous clients receive each ball under a second, including replay
   }
   clients[0].ws.close()
   await once(clients[0].ws, 'close')
-  for (let index = 0; index < 140; index++) app.advance(runs(0))
+  for (let index = 0; index < 140; index++) await app.advance(runs(0))
   const replay = app.socket(3)
   await once(replay.ws, 'open')
-  app.advance(runs(6))
+  await app.advance(runs(6))
   await until(() => replay.messages.some(({ seq }) => seq === 144))
   const sequence = replay.messages.filter(({ type }) => type === 'ball').map(({ seq }) => seq)
   assert.deepEqual(sequence, Array.from({ length: 141 }, (_, index) => index + 4))
@@ -128,10 +128,10 @@ test('predictions lock on extras, reject duplicates and settle exact and adjacen
   assert.equal((await app.request(`${path}/predictions`, exact, first)).status, 409)
   assert.equal((await app.request(`${path}/predictions`, exact, null)).status, 401)
   assert.equal((await app.request(`${path}/predictions`, { ...exact, bucket: '0-5' }, second)).status, 200)
-  app.advance(wide)
+  await app.advance(wide)
   assert.equal((await app.request(`${path}/predictions`, exact, second)).status, 409)
   assert.equal((await app.request(`${path}/predictions`, { ...exact, over: 2 }, second)).status, 200)
-  for (const run of [4, 1, 0, 0, 2, 0]) app.advance(runs(run))
+  for (const run of [4, 1, 0, 0, 2, 0]) await app.advance(runs(run))
   const standings = (await app.request(`${path}/leaderboard`)).data.leaderboard
   assert.deepEqual(standings.map(({ points }) => points), [10, 3])
   assert.equal(predictionPoints('0-5', '11+'), 0)
@@ -150,7 +150,7 @@ test('chat fan-out and moderation, grounded answers and asynchronous commentary'
   const token = (await app.request('/api/auth/signup', account)).data.token
   const { messages } = app.socket()
   await until(() => messages.some(({ type }) => type === 'ready'))
-  app.advance(runs(4))
+  await app.advance(runs(4))
   await until(() => messages.some(({ type }) => type === 'ball'))
   assert.ok(!messages.some(({ type }) => type === 'commentary'))
   assert.match((await app.request(`${path}/ask`, { question: 'Who is the top scorer?' })).data.answer, /Jaiswal.*4 runs/)
@@ -173,14 +173,14 @@ test('SQLite persists sessions, scores, balls and sequence across restart', asyn
   const first = await start(options)
   const token = (await first.request('/api/auth/signup', account)).data.token
   await first.request(`${path}/chat`, { text: 'Saved to disk' }, token)
-  first.advance(runs(6))
+  await first.advance(runs(6))
   await first.close()
   const second = await start(options)
   t.after(second.close)
   const snapshot = (await second.request(`${path}/snapshot`, undefined, token)).data
   assert.equal(snapshot.match.lastBall.score.runs, 6)
   assert.equal(snapshot.messages[0].text, 'Saved to disk')
-  assert.equal(second.advance(wide).seq, 2)
+  assert.equal((await second.advance(wide)).seq, 2)
   assert.equal((await second.request(`${path}/chat`, { text: 'Still signed in' }, token)).status, 200)
 })
 
@@ -198,4 +198,32 @@ test('provider choices are verified and model moderation blocks unsafe chat', as
   const fallback = await ai.commentary(ball)
   assert.equal(fallback.source, 'scorecard')
   assert.match(fallback.text, /IND 6\/0/)
+})
+
+test('separate instances share new deliveries, replay, and chat limits', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'krikbuzz-shared-'))
+  const options = { dbPath: join(directory, 'shared.sqlite') }
+  const writer = await start(options)
+  const reader = await start(options)
+  t.after(async () => {
+    await Promise.all([writer.close(), reader.close()])
+    await rm(directory, { recursive: true, force: true })
+  })
+  await writer.advance(runs(4))
+  const { messages } = reader.socket()
+  await until(() => messages.some(({ type }) => type === 'ready'))
+  const startAt = performance.now()
+  await writer.advance(wide)
+  await until(() => messages.some(({ type, seq }) => type === 'ball' && seq === 2))
+  const deliveries = messages.filter(({ type }) => type === 'ball')
+  assert.deepEqual(deliveries.map(({ seq }) => seq), [1, 2])
+  assert.ok(deliveries[1].receivedAt - startAt < 1000)
+
+  const token = (await writer.request('/api/auth/signup', account)).data.token
+  const sent = await Promise.all(Array.from({ length: 6 }, (_, index) => (
+    (index % 2 ? writer : reader).request(`${path}/chat`, { text: `Message ${index}` }, token)
+  )))
+  assert.equal(sent.filter(({ status }) => status === 200).length, 5)
+  assert.equal(sent.filter(({ status }) => status === 429).length, 1)
+  await until(() => messages.filter(({ type }) => type === 'chat').length === 5)
 })

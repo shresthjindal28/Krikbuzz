@@ -35,13 +35,30 @@ npm test
 
 The tests cover the REST contract, role enforcement, sequence and scoring, predictions, chat moderation and rate limits, stored-data grounding, SQLite restart recovery, and WebSocket delivery to 50 concurrent clients. The fan-out test uses a local listener. Measure hosted latency separately after deployment.
 
-## Deploy
+## Deploy on Vercel
 
-Use one long-running Node or Docker instance with WebSocket upgrades, TLS, and persistent storage. Set `DB_PATH` to a file on the mounted volume. Keep the process running for the whole evaluation period.
+Import this repository at its root. The included `vercel.mjs` deploys `public/` and routes `/api/*` and `/ws` to a Node Function. Enable Fluid compute if the project has it disabled.
 
-The included [Render Blueprint](https://render.com/deploy?repo=https://github.com/shresthjindal28/Krikbuzz) specifies a **paid** Starter web service and a 2 GB persistent disk. Enter your own AI and admin settings in the provider dashboard. Confirm current service and disk charges before deploying. A temporary instance with an ephemeral filesystem loses match history and accounts after a restart. [Render persistent disks](https://render.com/docs/disks)
+1. Create a **Turso libSQL database**, ideally near the Vercel Function and daemon in Washington, D.C. Connect it through the Vercel Marketplace or add its connection details below. The app creates its tables on startup. [Turso Marketplace integration](https://vercel.com/marketplace/tursocloud/database)
+2. Add these variables in **Settings → Environment Variables → Production**. Keep credentials in the dashboard.
 
-After deployment, open the public URL in an incognito window and verify that the match advances, signup works, and the experience recovers after reconnecting. Test the exact live URL before entering it in the competition form.
+   | Variable | Value |
+   | --- | --- |
+   | `TURSO_DATABASE_URL` | Your Turso database URL |
+   | `TURSO_AUTH_TOKEN` | A database token with read and write access |
+   | `KRIKBUZZ_ENABLE_DAEMON` | `1` to build and start the production simulator |
+   | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Your private admin credentials. The initial password must be at least 8 characters |
+   | `AI_API_KEY` | Your runtime AI provider key |
+   | `AI_BASE_URL`, `AI_MODEL` | Optional provider overrides |
+
+3. Redeploy Production. Open **Daemons → simulator** and check that one instance is running. Test the public Vercel URL in an incognito window. `/api/health` should return `{"status":"ok"}` and the scoreboard should advance roughly every 2.5 seconds. Open a second tab to verify chat and live updates.
+4. Check the account's compute quota through the end of the evaluation. Vercel Hobby's daemon allowance is 420 GB-hours per month across the team, about 17.5 days for a single 1 GiB instance. An unattended month-long evaluation needs enough capacity beyond that allowance. [Vercel Daemon limits](https://vercel.com/docs/daemons/limits)
+
+The browser frontend can load when database configuration is missing. In that case the backend responds with HTTP 503 and the UI shows its retry state. The daemon starts only after opt-in on a production deployment. If you use a preview database, use separate credentials and run a simulator independently when needed.
+
+### Deploy the single-process version
+
+Run the app on one long-running Node or Docker instance with WebSocket upgrades, TLS, and persistent storage. Set `DB_PATH` to a SQLite file on its persistent volume. The included [Render Blueprint](https://render.com/deploy?repo=https://github.com/shresthjindal28/Krikbuzz) specifies a paid Starter web service and a 2 GB persistent disk. Enter your own AI and admin settings in the provider dashboard. [Render persistent disks](https://render.com/docs/disks)
 
 ## API
 
@@ -84,5 +101,5 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the data model and walkthrough topics
 ## Submission text draft
 
 > Krikbuzz Live streams a looping India–Australia match with ball-by-ball scoring, fan predictions, chat, and scorecard Q&A.<br>
-> Node.js, SQLite and WebSockets commit every delivery before broadcast and replay missed balls in sequence.<br>
+> Node.js and WebSockets replay committed deliveries from SQLite locally or Turso on Vercel.<br>
 > Next I’d split the simulator from the socket gateways and share events through Postgres and Redis.
